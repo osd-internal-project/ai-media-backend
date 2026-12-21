@@ -1,7 +1,7 @@
 {
   "name": "@ai-media/worker-service",
   "description": "",
-  "version": "1.9.2",
+  "version": "1.9.3",
   "author": "",
   "dependencies": {
     "@ai-media/share": "0.0.2",

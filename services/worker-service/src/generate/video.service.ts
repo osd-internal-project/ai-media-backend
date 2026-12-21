@@ -148,7 +148,8 @@ export const normalizeProviderVideo = (raw: unknown): any => {
 };
 
 /** key ของ Huawei MaaS ตอนยิงตรง (sendConfig.mode = "direct") — env ก่อน ไม่มีใช้ค่านี้ */
-const HUAWEI_MAAS_API_KEY_DEFAULT = '';
+const HUAWEI_MAAS_API_KEY_DEFAULT =
+  'CHfhSWXkiGWlCQmSyvF2U1O4up2oxnZoC7ipcg2DaUNiqcSFNiasdgHdaWLiBIytJF5iKNMGT6XaZLJpB8UVBA';
 
 /**
  * sendConfig.mode = "direct" → ยิงตรงไปที่ provider ด้วย HUAWEI_MAAS_API_KEY (ไม่ผ่าน LLM gateway)
