@@ -23,6 +23,7 @@ const setup = (
     failAt?: 'gallery' | 'afterQueue';
     projectOrg?: string;
     allowedModelIds?: number[];
+    sendConfig?: Record<string, unknown>;
   } = {},
 ) => {
   const helper = {
@@ -63,17 +64,25 @@ const setup = (
       return { id: 'j1' };
     }),
   };
+  const gateway = { getOrCreateApiKey: jest.fn(async () => 'gateway-key') };
   const service = new GenerateImageService(
     helper as never,
     galleryRepo as never,
     { create: jest.fn() } as never,
-    { findOne: jest.fn(async () => ({ id: 7, name: 'Model M', modelType: 'm' })) } as never,
+    {
+      findOne: jest.fn(async () => ({
+        id: 7,
+        name: 'Model M',
+        modelType: 'm',
+        sendConfig: opts.sendConfig,
+      })),
+    } as never,
     redis as never,
     queue as never,
     { findOne: jest.fn(async () => ({ allowedModelIds: opts.allowedModelIds ?? [] })) } as never,
-    { getOrCreateApiKey: jest.fn(async () => 'key') } as never,
+    gateway as never,
   );
-  return { service, helper, queue };
+  return { service, helper, queue, gateway };
 };
 
 describe('generation model entitlement', () => {
@@ -147,5 +156,30 @@ describe('generation credit check + hold', () => {
     await expect(service.createGenerationTask(body, 'c1')).rejects.toThrow('redis down');
 
     expect(helper.cancelHoldAmount).not.toHaveBeenCalled();
+  });
+});
+
+describe('provider key (sendConfig.mode)', () => {
+  const queuedAuth = (queue: { add: jest.Mock }) =>
+    (queue.add.mock.calls[0] as unknown[])[1] as { authorization?: string };
+
+  it('sends the org gateway key when the model sets no mode', async () => {
+    const { service, queue, gateway } = setup({ sendConfig: { authorization: 'model-key' } });
+
+    expect((await service.createGenerationTask(body, 'c1')).status).toBe(200);
+
+    expect(gateway.getOrCreateApiKey).toHaveBeenCalledWith('org');
+    expect(queuedAuth(queue).authorization).toBe('gateway-key');
+  });
+
+  it('mode "direct" skips the gateway and sends the model key from sendConfig', async () => {
+    const { service, queue, gateway } = setup({
+      sendConfig: { mode: 'direct', authorization: 'huawei-key' },
+    });
+
+    expect((await service.createGenerationTask(body, 'c1')).status).toBe(200);
+
+    expect(gateway.getOrCreateApiKey).not.toHaveBeenCalled();
+    expect(queuedAuth(queue).authorization).toBe('huawei-key');
   });
 });

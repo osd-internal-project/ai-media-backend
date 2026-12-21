@@ -338,10 +338,16 @@ export abstract class BaseGenerateService {
       // Resolve the org's LLM gateway key BEFORE reserving credit, so a missing
       // key fails cleanly without leaving an orphaned credit hold. Gateway-backed
       // types (image/video) require it; others carry it for a future migration.
-      const authorization = await this.llmGateway.getOrCreateApiKey(
-        body.organizationId,
-      );
-      if (this.usesLlmGateway && !authorization) {
+      // sendConfig.mode "direct": call the provider straight with the model's own key
+      // (sendConfig.authorization), skipping the gateway — buildQueueJobData falls back
+      // to that key when no gateway key is resolved here.
+      const direct =
+        (modelDetail?.sendConfig as { mode?: unknown } | null | undefined)
+          ?.mode === 'direct';
+      const authorization = direct
+        ? null
+        : await this.llmGateway.getOrCreateApiKey(body.organizationId);
+      if (this.usesLlmGateway && !direct && !authorization) {
         return { status: 500, data: 'generate failed' };
       }
 
