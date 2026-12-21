@@ -3,6 +3,7 @@ import { DelayedError } from 'bullmq';
 import { AssetStepError } from './byteplus-asset.service';
 import {
   VideoProcessor,
+  directProviderKey,
   isProviderBusy,
   normalizeProviderVideo,
   pollEveryMs,
@@ -1181,5 +1182,16 @@ describe('VideoProcessor (callback + poll-check)', () => {
       expect(pollEveryMs({})).toBe(120000);
       expect(pollEveryMs(undefined)).toBe(120000);
     });
+  });
+});
+
+describe('directProviderKey (sendConfig.mode)', () => {
+  it('returns undefined without mode "direct" — the gateway key is used', () => {
+    expect(directProviderKey(undefined, {})).toBeUndefined();
+    expect(directProviderKey({ type: 'minimaxh3' }, { HUAWEI_MAAS_API_KEY: 'k' })).toBeUndefined();
+  });
+
+  it('uses HUAWEI_MAAS_API_KEY from env when mode is "direct"', () => {
+    expect(directProviderKey({ mode: 'direct' }, { HUAWEI_MAAS_API_KEY: 'env-key' })).toBe('env-key');
   });
 });

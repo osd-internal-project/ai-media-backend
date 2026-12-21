@@ -147,6 +147,28 @@ export const normalizeProviderVideo = (raw: unknown): any => {
   };
 };
 
+/** key ของ Huawei MaaS ตอนยิงตรง (sendConfig.mode = "direct") — env ก่อน ไม่มีใช้ค่านี้ */
+const HUAWEI_MAAS_API_KEY_DEFAULT = '';
+
+/**
+ * sendConfig.mode = "direct" → ยิงตรงไปที่ provider ด้วย HUAWEI_MAAS_API_KEY (ไม่ผ่าน LLM gateway)
+ * ไม่ตั้ง mode → undefined แล้วใช้ key ของ org จาก gateway ตามเดิม
+ */
+export const directProviderKey = (
+  sendConfig: Record<string, unknown> | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+): string | undefined => {
+  if (sendConfig?.mode !== 'direct') return undefined;
+  const HUAWEI_MAAS_API_KEY =
+    env.HUAWEI_MAAS_API_KEY || HUAWEI_MAAS_API_KEY_DEFAULT;
+  if (!HUAWEI_MAAS_API_KEY) {
+    throw new UnrecoverableError(
+      'HUAWEI_MAAS_API_KEY is not set (sendConfig.mode = direct)',
+    );
+  }
+  return HUAWEI_MAAS_API_KEY;
+};
+
 /**
  * ระยะ poll-check ของ model — provider ที่ไม่มี callback (MiniMax-H3) ตั้ง `sendConfig.pollEverySec` ให้ถี่ขึ้น
  * ค่าที่ไม่ใช่จำนวนบวกใช้ VIDEO_POLL_INTERVAL_MS เดิม
@@ -321,7 +343,8 @@ export class VideoProcessor extends WorkerHost {
     let assets: TaskAssets | null = null;
     try {
       let videoTaskId: string;
-      let authToken: string = authorization;
+      // mode "direct": key ของเราเอง (HUAWEI_MAAS_API_KEY) แทน key ของ org จาก gateway
+      let authToken: string = directProviderKey(sendConfig) ?? authorization;
       if ((job.data as any).videoTaskId) {
         videoTaskId = (job.data as any).videoTaskId;
         assets = (job.data as any).assets ?? null;
@@ -334,7 +357,7 @@ export class VideoProcessor extends WorkerHost {
         const axiosConfig = {
           headers: {
             'Content-Type': sendConfig.configType,
-            Authorization: `Bearer ${authorization}`,
+            Authorization: `Bearer ${authToken}`,
           },
           httpsAgent: this.agent,
         };
