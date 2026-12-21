@@ -4,6 +4,8 @@ import { AssetStepError } from './byteplus-asset.service';
 import {
   VideoProcessor,
   isProviderBusy,
+  normalizeProviderVideo,
+  pollEveryMs,
   unwrapProviderMessage,
 } from './video.service';
 
@@ -944,6 +946,240 @@ describe('VideoProcessor (callback + poll-check)', () => {
       [400, 'prompt is too long', false],
     ])('isProviderBusy(%s, %s) = %s', (status, message, busy) => {
       expect(isProviderBusy(status, message)).toBe(busy);
+    });
+  });
+
+  describe('minimaxh3 (Huawei MaaS MiniMax-H3)', () => {
+    const minimaxJob = (
+      bodyExtra: Record<string, unknown> = {},
+      sendExtra: Record<string, unknown> = {},
+    ) => ({
+      name: 'vdo-generate-queue',
+      id: '1',
+      data: {
+        taskId: 't1',
+        clientId: 'c1',
+        userId: 'u1',
+        statusBaseUrl: 'https://maas/v1/video/generations',
+        sendApi: 'https://maas/v1/video/generations',
+        authorization: 'org-key',
+        sendConfig: {
+          type: 'minimaxh3',
+          configType: 'application/json',
+          authorization: '',
+          callback: false,
+          pollEverySec: 15,
+          ...sendExtra,
+        },
+        body: {
+          ...body,
+          model: 'MiniMax-H3',
+          prompt: 'p',
+          ratio: '16:9',
+          resolution: '768P',
+          duration: 5,
+          generateAudio: true,
+          draft: true,
+          watermark: true,
+          image: [],
+          files: [],
+          ...bodyExtra,
+        },
+      },
+      updateData: jest.fn(),
+    });
+    const submit = async (
+      bodyExtra: Record<string, unknown> = {},
+      sendExtra: Record<string, unknown> = {},
+    ) => {
+      axiosPost.mockResolvedValue({ data: { task_id: 'v2-1' } });
+      await processor.process(minimaxJob(bodyExtra, sendExtra));
+      return axiosPost.mock.calls[0][1];
+    };
+
+    it('text-to-video sends only doc fields — no draft / watermark / callback_url', async () => {
+      process.env.BYTEPLUS_CALLBACK_SECRET = 's';
+      process.env.BYTEPLUS_CALLBACK_BASE_URL = 'https://core/api';
+      expect(await submit()).toEqual({
+        model: 'MiniMax-H3',
+        content: [{ type: 'text', text: 'p' }],
+        resolution: '768P',
+        duration: 5,
+        ratio: '16:9',
+        generate_audio: true,
+        aigc_watermark: false,
+        response_format: 'flat',
+      });
+    });
+
+    it('frames → adaptive ratio, first/last roles, references dropped', async () => {
+      const payload = await submit({
+        image: ['https://s3/a.png', 'https://s3/b.png'],
+        files: [{ type: 'image', url: 'https://s3/ref.png' }],
+      });
+      expect(payload.ratio).toBe('adaptive');
+      expect(payload.content.slice(1)).toEqual([
+        {
+          type: 'image_url',
+          image_url: { url: 'https://s3/a.png' },
+          role: 'first_frame',
+        },
+        {
+          type: 'image_url',
+          image_url: { url: 'https://s3/b.png' },
+          role: 'last_frame',
+        },
+      ]);
+    });
+
+    it('last frame alone keeps the last_frame role', async () => {
+      const payload = await submit({ image: ['', 'https://s3/b.png'] });
+      expect(payload.content[1].role).toBe('last_frame');
+    });
+
+    it('references use image_url / video_url / audio_url and doc limits', async () => {
+      const payload = await submit({
+        files: [
+          ...Array.from({ length: 10 }, (_, i) => ({
+            type: 'image',
+            url: `i${i}`,
+          })),
+          ...Array.from({ length: 4 }, (_, i) => ({
+            type: 'video',
+            url: `v${i}`,
+            duration: 3,
+          })),
+          { type: 'audio', url: 'a0' },
+        ],
+      });
+      const items = payload.content.slice(1);
+      expect(
+        items.filter((c: any) => c.role === 'reference_image'),
+      ).toHaveLength(9);
+      expect(
+        items.filter((c: any) => c.role === 'reference_video'),
+      ).toHaveLength(3);
+      expect(items.find((c: any) => c.role === 'reference_video')).toEqual({
+        type: 'video_url',
+        video_url: { url: 'v0' },
+        role: 'reference_video',
+      });
+      expect(items.find((c: any) => c.role === 'reference_audio')).toEqual({
+        type: 'audio_url',
+        audio_url: { url: 'a0' },
+        role: 'reference_audio',
+      });
+      expect(payload.ratio).toBe('16:9');
+    });
+
+    it('task_id (flat or wrapped in task) becomes the provider task id; poll every pollEverySec', async () => {
+      axiosPost.mockResolvedValue({
+        data: { task: { task_id: 'v2-9', status: 'queued' } },
+      });
+      const res = await processor.process(minimaxJob());
+      expect(res).toMatchObject({ videoTaskId: 'v2-9' });
+      expect(helper.saveProviderTaskId).toHaveBeenCalledWith('t1', 'v2-9');
+      expect(queue.add).toHaveBeenCalledWith(
+        'video-poll-check',
+        { taskId: 't1' },
+        expect.objectContaining({ delay: 15000 }),
+      );
+      expect(JSON.parse(redis.store.get('video-ctx:t1')!).pollEveryMs).toBe(
+        15000,
+      );
+    });
+
+    it('succeeded result → stores result_url and charges billed seconds as tokens', async () => {
+      seedCtx({ pollEveryMs: 15000 } as never);
+      axiosGet.mockResolvedValue({
+        data: {
+          task_id: 'v2-1',
+          status: 'succeeded',
+          content: { result_url: 'https://obs/out.mp4' },
+          usage: {
+            total_seconds: 12,
+            output_seconds: 5,
+            input_seconds: 3,
+            input_audio_seconds: 4,
+          },
+        },
+      });
+      await processor.process({
+        name: 'video-poll-check',
+        data: { taskId: 't1' },
+      });
+      expect(videoStorage.storeVideoWithThumbnail).toHaveBeenCalledWith(
+        expect.objectContaining({ sourceUrl: 'https://obs/out.mp4' }),
+      );
+      // 5 out + 3 input video; reference audio is free
+      expect(helper.getUsedCredit).toHaveBeenCalledWith(
+        8,
+        expect.anything(),
+        expect.anything(),
+      );
+    });
+
+    it('still running → next poll-check uses the model interval', async () => {
+      seedCtx({ pollEveryMs: 15000 } as never);
+      axiosGet.mockResolvedValue({
+        data: { task: { task_id: 'v2-1', status: 'running' } },
+      });
+      expect(
+        await processor.process({
+          name: 'video-poll-check',
+          data: { taskId: 't1' },
+        }),
+      ).toEqual({ pending: 'running' });
+      expect(queue.add).toHaveBeenCalledWith(
+        'video-poll-check',
+        { taskId: 't1' },
+        expect.objectContaining({ delay: 15000 }),
+      );
+    });
+  });
+
+  describe('normalizeProviderVideo', () => {
+    it('leaves a BytePlus response as it is', () => {
+      const data = {
+        id: 'cgt-1',
+        status: 'succeeded',
+        content: { video_url: 'u' },
+        usage: { completion_tokens: 9, total_tokens: 9 },
+      };
+      expect(normalizeProviderVideo(data)).toEqual(data);
+    });
+
+    it('unwraps task, maps task_id / result_url and seconds', () => {
+      expect(
+        normalizeProviderVideo({
+          task: {
+            task_id: 'v2-1',
+            status: 'succeeded',
+            content: { result_url: 'u' },
+            usage: { output_seconds: 15 },
+          },
+        }),
+      ).toMatchObject({
+        id: 'v2-1',
+        status: 'succeeded',
+        content: { video_url: 'u', result_url: 'u' },
+        usage: { total_tokens: 15, completion_tokens: 15 },
+      });
+    });
+
+    it('no usage → 0 tokens so the credit falls back to the body', () => {
+      expect(
+        normalizeProviderVideo({ task_id: 'x', status: 'failed' }).usage,
+      ).toEqual({
+        total_tokens: 0,
+        completion_tokens: 0,
+      });
+    });
+
+    it('pollEveryMs: sendConfig.pollEverySec or the 2-minute default', () => {
+      expect(pollEveryMs({ pollEverySec: 15 })).toBe(15000);
+      expect(pollEveryMs({})).toBe(120000);
+      expect(pollEveryMs(undefined)).toBe(120000);
     });
   });
 });

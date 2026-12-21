@@ -38,6 +38,13 @@ const MODEL_CAPABILITIES: Readonly<Record<string, ModelCapability>> = {
     frames: 'optional',
     maxInputs: 8,
   },
+  // MiniMax-H3: frame กับ reference ใช้ร่วมกันไม่ได้ (doc) — reference รูป ≤9 + วิดีโอ ≤3 + เสียง ≤3
+  minimaxh3: {
+    blockType: 'video',
+    acceptsParent: ['image', 'video'],
+    frames: 'optional',
+    maxInputs: 15,
+  },
 };
 
 export type ParentPlan =

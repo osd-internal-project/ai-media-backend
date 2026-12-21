@@ -107,6 +107,57 @@ const providerError = (
 /** prefix ทุก log ของงานเดียวกัน — `grep <taskId>` แล้วเห็นทั้ง flow submit → callback/poll → จบ */
 const tag = (taskId: string) => `[video][${taskId}]`;
 
+/**
+ * MiniMax-H3 (Huawei MaaS) ตอบคนละรูปกับ BytePlus — แปลงให้เป็นรูปเดียวกันก่อนส่งต่อ ส่วน BytePlus ผ่านได้โดยไม่เปลี่ยน
+ * - `response_format: "task"` (default ของ Huawei) ห่อทุกอย่างไว้ใต้ `task` → แกะออก (`flat` ไม่มี wrapper)
+ * - `task_id` → `id`, `content.result_url` → `content.video_url`
+ * - `usage` เป็นวินาที ไม่มี token → `total_tokens` = วินาทีที่ Huawei คิดเงิน (output_seconds + input_seconds)
+ *   เพื่อให้ getUsedCredit (calculationType USE_TOKEN) ตัดเครดิตตามวินาทีจริง
+ *   input_audio_seconds ไม่นับ — หน้าราคาบอกว่าเสียงที่แนบไม่คิดเงิน
+ * - ไม่มี `usage` เลย → token 0 → getUsedCredit ตกไปใช้ tokenFormula (คิดจาก body แทน ไม่ crash)
+ * ใช้ได้ทั้งตอนยิงตรงไป Huawei และตอนผ่าน LLM gateway ที่ส่งต่อแบบดิบหรือแปลงเป็นแบบ BytePlus แล้ว
+ */
+export const normalizeProviderVideo = (raw: unknown): any => {
+  const wrapped = raw as { task?: unknown } | null | undefined;
+  const data: any =
+    wrapped?.task && typeof wrapped.task === 'object' ? wrapped.task : raw;
+  if (!data || typeof data !== 'object') return data;
+  const usage = data.usage ?? {};
+  const billedSeconds =
+    usage.total_tokens === undefined && typeof usage.output_seconds === 'number'
+      ? usage.output_seconds + (Number(usage.input_seconds) || 0)
+      : undefined;
+  return {
+    ...data,
+    id: data.id ?? data.task_id,
+    content: data.content
+      ? {
+          ...data.content,
+          video_url: data.content.video_url ?? data.content.result_url,
+        }
+      : data.content,
+    usage:
+      billedSeconds !== undefined
+        ? {
+            ...usage,
+            total_tokens: billedSeconds,
+            completion_tokens: billedSeconds,
+          }
+        : { total_tokens: 0, completion_tokens: 0, ...usage },
+  };
+};
+
+/**
+ * ระยะ poll-check ของ model — provider ที่ไม่มี callback (MiniMax-H3) ตั้ง `sendConfig.pollEverySec` ให้ถี่ขึ้น
+ * ค่าที่ไม่ใช่จำนวนบวกใช้ VIDEO_POLL_INTERVAL_MS เดิม
+ */
+export const pollEveryMs = (
+  sendConfig: Record<string, unknown> | undefined,
+) => {
+  const sec = Number(sendConfig?.pollEverySec);
+  return Number.isFinite(sec) && sec > 0 ? sec * 1000 : VIDEO_POLL_INTERVAL_MS;
+};
+
 interface VideoTaskContext {
   taskId: string;
   clientId: string;
@@ -116,6 +167,8 @@ interface VideoTaskContext {
   authToken: string;
   videoTaskId: string;
   submittedAt: number;
+  /** ระยะ poll-check (ms) จาก sendConfig.pollEverySec — ctx เก่าที่ไม่มีใช้ค่า default */
+  pollEveryMs?: number;
   /** seedance2: asset ของรูป reference — ลบตอนงานจบ */
   assets?: TaskAssets | null;
   /** trace ตอน submit — finalize/poll-check ใช้ทำ span link กลับมา */
@@ -351,7 +404,7 @@ export class VideoProcessor extends WorkerHost {
           await this.logStep('provider.submitted', 'INFO', userId, {
             taskId,
             model: body.model,
-            videoTaskId: apiRes.data?.id,
+            videoTaskId: normalizeProviderVideo(apiRes.data)?.id,
             ms: Date.now() - submitStart,
           });
           await this.generateHelperService.logAudit(
@@ -393,7 +446,7 @@ export class VideoProcessor extends WorkerHost {
           throw new UnrecoverableError(apiMessage);
         }
 
-        videoTaskId = apiRes.data.id;
+        videoTaskId = normalizeProviderVideo(apiRes.data).id;
         await this.generateHelperService.saveProviderTaskId(
           taskId,
           videoTaskId,
@@ -414,6 +467,7 @@ export class VideoProcessor extends WorkerHost {
         authToken,
         videoTaskId,
         submittedAt: Date.now(),
+        pollEveryMs: pollEveryMs(sendConfig),
         assets,
         [TRACE_CARRIER_KEY]: injectTraceContext(),
       };
@@ -439,12 +493,12 @@ export class VideoProcessor extends WorkerHost {
         where: { taskId, genneratedStatus: { in: ['PENDING', 'QUEUED'] } },
         data: { genneratedStatus: 'PROCESSING' },
       });
-      await this.schedulePollCheck(taskId);
+      await this.schedulePollCheck(taskId, ctx.pollEveryMs);
       this.logger.log(
         `${tag(
           taskId,
         )} 📨 submitted (provider ${videoTaskId}) — waiting for callback / poll-check every ${
-          VIDEO_POLL_INTERVAL_MS / 1000
+          (ctx.pollEveryMs ?? VIDEO_POLL_INTERVAL_MS) / 1000
         }s`,
       );
       return { submitted: true, taskId, videoTaskId };
@@ -551,7 +605,7 @@ export class VideoProcessor extends WorkerHost {
           (error as Error).message
         }`,
       );
-      await this.schedulePollCheck(taskId);
+      await this.schedulePollCheck(taskId, ctx.pollEveryMs);
       return { retry: true };
     }
     if (isTerminal(result.status)) {
@@ -571,7 +625,7 @@ export class VideoProcessor extends WorkerHost {
     this.logger.log(
       `${tag(taskId)} ⏱️ poll-check ${elapsedSec}s status=${
         result.status
-      } — next check in ${VIDEO_POLL_INTERVAL_MS / 1000}s`,
+      } — next check in ${(ctx.pollEveryMs ?? VIDEO_POLL_INTERVAL_MS) / 1000}s`,
     );
     await this.publishToCore(ctx.clientId, 'worker:video-progress', {
       taskId,
@@ -579,7 +633,7 @@ export class VideoProcessor extends WorkerHost {
       type: 'video',
       projectId: ctx.body.projectId,
     });
-    await this.schedulePollCheck(taskId);
+    await this.schedulePollCheck(taskId, ctx.pollEveryMs);
     return { pending: result.status };
   }
 
@@ -1039,7 +1093,8 @@ export class VideoProcessor extends WorkerHost {
       },
       httpsAgent: this.agent,
     });
-    return { status: String(res.data?.status ?? ''), data: res.data };
+    const data = normalizeProviderVideo(res.data);
+    return { status: String(data?.status ?? ''), data };
   }
 
   /** GET สถานะได้ 4xx (ไม่ใช่ 429) = retry ก็ไม่หาย เช่น 404 Task not found — ปิดงานด้วยข้อความจริงทันที */
@@ -1068,12 +1123,15 @@ export class VideoProcessor extends WorkerHost {
   }
 
   @Span()
-  private async schedulePollCheck(taskId: string): Promise<void> {
+  private async schedulePollCheck(
+    taskId: string,
+    delayMs: number = VIDEO_POLL_INTERVAL_MS,
+  ): Promise<void> {
     await this.videoQueue.add(
       VIDEO_JOB_POLL_CHECK,
       { taskId },
       {
-        delay: VIDEO_POLL_INTERVAL_MS,
+        delay: delayMs,
         removeOnComplete: { age: 24 * 60 * 60 },
         removeOnFail: { age: 24 * 60 * 60 },
       },
@@ -1129,6 +1187,7 @@ export class VideoProcessor extends WorkerHost {
   > = {
     seedance1: this.buildSeedance1Payload.bind(this),
     seedance2: this.buildSeedance2Payload.bind(this),
+    minimaxh3: this.buildMinimaxH3Payload.bind(this),
   };
 
   @Span()
@@ -1146,7 +1205,11 @@ export class VideoProcessor extends WorkerHost {
     }
     const payload = await builder(body, sendConfig);
     // ไม่ได้ตั้ง BYTEPLUS_CALLBACK_* → null → ไม่ใส่ field (ได้ผลจาก poll-check อย่างเดียว)
-    const callbackUrl = buildByteplusVideoCallbackUrl(taskId);
+    // sendConfig.callback === false: provider ไม่มี callback_url (MiniMax-H3 — ไม่มีใน doc) → poll อย่างเดียว
+    const callbackUrl =
+      sendConfig?.callback === false
+        ? null
+        : buildByteplusVideoCallbackUrl(taskId);
     return callbackUrl ? { ...payload, callback_url: callbackUrl } : payload;
   }
 
@@ -1282,6 +1345,70 @@ export class VideoProcessor extends WorkerHost {
       watermark: body.watermark,
       resolution: body.resolution,
     };
+  }
+
+  /**
+   * MiniMax-H3 บน Huawei MaaS — ตาม doc CreateMiniMaxH3VideoGeneration
+   * (https://support.huaweicloud.com/intl/en-us/model-call-maas/CreateMiniMaxH3VideoGeneration.html)
+   *
+   * - frame กับ reference ใช้ร่วมกันในคำขอเดียวไม่ได้ (doc: mutually exclusive) → มี frame ใช้ frame แล้วข้าม reference
+   * - frame ตามตำแหน่ง: image[0] = first_frame, image[1] = last_frame (doc รับ last_frame อย่างเดียวได้)
+   * - reference: รูป ≤ 9, วิดีโอ ≤ 3, เสียง ≤ 3 ตาม doc — เกินตัดทิ้งเงียบ ๆ (ฟอร์มกันไว้แล้ว)
+   * - มี frame → ratio "adaptive" (doc: image-to-video ใช้ adaptive เสมอ) · text-to-video ต้องส่ง ratio จริง
+   * - ไม่มีใน doc เลยไม่ส่ง: draft, watermark (doc มีแค่ aigc_watermark), seed, callback_url
+   * - response_format "flat" = ผลไม่ห่อใต้ `task` (normalizeProviderVideo รับได้ทั้งสองแบบ)
+   */
+  private async buildMinimaxH3Payload(
+    body: RequestVideoGenerateDto,
+    sendConfig:
+      | { aigcWatermark?: boolean; responseFormat?: string }
+      | undefined,
+  ) {
+    const [first, last] = body.image ?? [];
+    const frames = [
+      ...(first ? [{ ref: first, role: 'first_frame' }] : []),
+      ...(last ? [{ ref: last, role: 'last_frame' }] : []),
+    ];
+    const media =
+      frames.length > 0
+        ? await Promise.all(
+            frames.map(async ({ ref, role }) => ({
+              type: 'image_url',
+              image_url: { url: await this.presignRef(ref) },
+              role,
+            })),
+          )
+        : await this.minimaxH3References(body.files ?? []);
+
+    return {
+      model: body.model,
+      content: [{ type: 'text', text: body.prompt }, ...media],
+      // doc: รับแค่ "768P"
+      resolution: body.resolution || '768P',
+      duration: body.duration,
+      ratio: frames.length > 0 ? 'adaptive' : body.ratio,
+      generate_audio: body.generateAudio ?? true,
+      aigc_watermark: sendConfig?.aigcWatermark ?? false,
+      response_format: sendConfig?.responseFormat ?? 'flat',
+    };
+  }
+
+  /** reference ของ MiniMax-H3 ตามจำนวนสูงสุดใน doc — role reference_* เท่านั้น */
+  private async minimaxH3References(files: RequestVideoGenerateDto['files']) {
+    const limit = { image: 9, video: 3, audio: 3 } as const;
+    const kept = (['image', 'video', 'audio'] as const).flatMap((kind) =>
+      files.filter((f) => f.type === kind).slice(0, limit[kind]),
+    );
+    return Promise.all(
+      kept.map(async (file) => {
+        const key = `${file.type}_url` as const;
+        return {
+          type: key,
+          [key]: { url: await this.presignRef(file.url) },
+          role: `reference_${file.type}`,
+        };
+      }),
+    );
   }
 
   async onModuleInit() {
