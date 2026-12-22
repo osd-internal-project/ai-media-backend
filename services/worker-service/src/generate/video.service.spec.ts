@@ -297,6 +297,22 @@ describe('VideoProcessor (callback + poll-check)', () => {
     );
   });
 
+  it('finalize.success records provider render time to split render from callback lag', async () => {
+    seedCtx();
+    axiosGet.mockResolvedValue({
+      data: { ...succeeded.data, created_at: 1795290433, updated_at: 1795290569 },
+    });
+    await processor.process({ name: 'video-finalize', data: { taskId: 't1' } });
+    const step = helper.logStep.mock.calls.find(
+      (c: unknown[]) => c[1] === 'finalize.success',
+    );
+    expect(step[4]).toMatchObject({
+      providerCreatedAt: 1795290433,
+      providerUpdatedAt: 1795290569,
+      providerRenderMs: 136000,
+    });
+  });
+
   it('submit marks the gallery PROCESSING so history after refresh shows generating', async () => {
     axiosPost.mockResolvedValue({ data: { id: 'cgt-1' } });
     await processor.process({

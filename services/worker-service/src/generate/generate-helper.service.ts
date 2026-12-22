@@ -47,6 +47,7 @@ export type GenerateStep =
   | 'asset.failed'
   | 'provider.submitted'
   | 'provider.rejected'
+  | 'provider.done'
   | 'queue.delayed'
   | 'callback.received'
   | 'finalize.success';

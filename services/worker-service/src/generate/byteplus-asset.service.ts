@@ -84,6 +84,14 @@ const USER_MESSAGES: Record<AssetErrorKind, string> = {
 };
 
 const REQUEST_TIMEOUT_MS = 30_000;
+const CONNECT_ATTEMPT_TIMEOUT_MS = 2_000;
+// this service's @types/node 16 predates the option; the runtime is Node 22, which forwards agent options to net.connect
+const AGENT_OPTIONS: https.AgentOptions & {
+  autoSelectFamilyAttemptTimeout: number;
+} = {
+  rejectUnauthorized: false,
+  autoSelectFamilyAttemptTimeout: CONNECT_ATTEMPT_TIMEOUT_MS,
+};
 const AUTH_CODES = /InvalidAccessKey|SignatureDoesNotMatch|AccessDenied/i;
 const RATE_CODES = /Limit|Throttl/i;
 // Ark fetches the presigned TOS URL itself; this code means the object is gone (seen on prod: "fetch object not found")
@@ -93,6 +101,20 @@ const GROUP_UNUSABLE_CODES = /Quota|Exceed|NotFound/i;
 // no HTTP response: connect/DNS/socket failed before BytePlus saw the request
 const NETWORK_CODES =
   /^(ETIMEDOUT|ECONNRESET|ECONNREFUSED|ECONNABORTED|EAI_AGAIN|ENOTFOUND|ENETUNREACH|EHOSTUNREACH)$/;
+
+// failed before the request left the pod — safe to resend even CreateAsset (axios' own timeout is ECONNABORTED, not here)
+const CONNECT_CODES =
+  /^(ETIMEDOUT|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|ENETUNREACH|EHOSTUNREACH)$/;
+// a reset mid-request may already have created an asset; only reads are resent then (also on rate: polled every 1s)
+const READ_ONLY_ACTIONS = new Set(['GetAsset']);
+
+const isResendable = (action: string, error: unknown) => {
+  if (!(error instanceof AssetApiError)) return false;
+  if (READ_ONLY_ACTIONS.has(action)) {
+    return error.kind === 'network' || error.kind === 'rate';
+  }
+  return error.kind === 'network' && CONNECT_CODES.test(error.code ?? '');
+};
 
 const classify = (
   status: number | undefined,
@@ -118,11 +140,13 @@ const hmac = (key: Buffer | string, data: string) =>
 @Injectable()
 export class ByteplusAssetService {
   private readonly logger = new Logger(ByteplusAssetService.name);
-  private readonly agent = new https.Agent({ rejectUnauthorized: false });
-  pollIntervalMs = 3_000;
+  // Node 22 tries each DNS address for only 250ms; prod saw ETIMEDOUT at 0.5–0.7s on 12% of CreateAsset calls
+  private readonly agent = new https.Agent(AGENT_OPTIONS);
+  pollIntervalMs = 1_000;
   waitTimeoutMs = 300_000;
   groupWaitMs = 500;
   groupWaitTries = 20;
+  retryDelaysMs = [1_000, 2_000];
 
   constructor(@InjectRedis() private readonly redis: Redis) {}
 
@@ -327,8 +351,32 @@ export class ByteplusAssetService {
     }
   }
 
-  /** POST แบบ OpenAPI (AK/SK, HMAC-SHA256 V4) — คืน `Result` */
+  /** POST แบบ OpenAPI — network error ที่ส่งซ้ำได้ลองใหม่ทันทีก่อน แทนที่จะรอคิว 30s */
   private async call(
+    action: string,
+    body: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.callOnce(action, body);
+      } catch (error: unknown) {
+        const delay = this.retryDelaysMs[attempt - 1];
+        if (delay === undefined || !isResendable(action, error)) {
+          if (attempt > 1 && error instanceof AssetApiError) {
+            error.message += ` attempt=${attempt}`;
+          }
+          throw error;
+        }
+        this.logger.warn(
+          `${action} retry ${attempt}/${this.retryDelaysMs.length} in ${delay}ms: ${(error as Error).message}`,
+        );
+        await new Promise((r) => setTimeout(r, delay));
+      }
+    }
+  }
+
+  /** POST แบบ OpenAPI (AK/SK, HMAC-SHA256 V4) — คืน `Result` */
+  private async callOnce(
     action: string,
     body: Record<string, unknown>,
   ): Promise<Record<string, unknown>> {

@@ -43,7 +43,7 @@ import {
 import { Span } from 'nestjs-otel';
 import { Prisma } from '@prisma/client';
 import { tosConfigs } from 'src/configs';
-import { GenerateHelperService } from './generate-helper.service';
+import { GenerateHelperService, GenerateStep } from './generate-helper.service';
 import { userFacingMessage } from './user-facing-error';
 
 /** sweeper รอบละ 10 นาที — ปิด gallery PENDING ที่เกิน 30 นาทีแล้ว job ไม่อยู่ในคิว (pod ตาย / stalled) */
@@ -140,6 +140,14 @@ export class ImageProcessor extends WorkerHost {
 
     this.logger.log(`👨‍🍳 Processing job: ${job.id}, Task: ${taskId}`);
     const redisImageCacheKey = `${body.organizationId}/${body.projectId}/credit_used_${userId}`;
+    const startedAt = Date.now();
+    await this.logStep('submit.start', userId, {
+      taskId,
+      model: body?.model,
+      organizationId: body?.organizationId,
+      attempt: job.attemptsMade + 1,
+      queuedMs: startedAt - job.timestamp,
+    });
 
     try {
       const uploadedImages: string[] = [];
@@ -194,7 +202,13 @@ export class ImageProcessor extends WorkerHost {
         });
         let apiRes: any;
         try {
+          const providerStart = Date.now();
           apiRes = await axios.post(sendApi, payload, axiosConfig);
+          await this.logStep('provider.done', userId, {
+            taskId,
+            model: body?.model,
+            ms: Date.now() - providerStart,
+          });
           console.log('API Response:', apiRes.data);
           if (apiRes) {
             await this.generateHelperService.logAudit(
@@ -466,6 +480,12 @@ export class ImageProcessor extends WorkerHost {
       this.logger.log(
         `🎉 Job ${job.id} completed! Processed ${uploadedImages.length} images`,
       );
+      await this.logStep('finalize.success', userId, {
+        taskId,
+        model: body?.model,
+        images: uploadedImages.length,
+        totalMs: Date.now() - startedAt,
+      });
 
       return {
         success: true,
@@ -631,6 +651,20 @@ export class ImageProcessor extends WorkerHost {
       `🚀 [fetchObject] image ${label} stored by TOS directly (${
         Date.now() - startedAt
       }ms) → ${key}`,
+    );
+  }
+
+  private logStep(
+    step: GenerateStep,
+    userId: string | undefined,
+    context: { taskId: string } & Record<string, unknown>,
+  ): Promise<void> {
+    return this.generateHelperService.logStep(
+      'GenerateImageService',
+      step,
+      'INFO',
+      userId,
+      context,
     );
   }
 

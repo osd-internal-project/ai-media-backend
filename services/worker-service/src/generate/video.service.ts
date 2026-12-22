@@ -106,6 +106,10 @@ const providerError = (
 };
 /** prefix ทุก log ของงานเดียวกัน — `grep <taskId>` แล้วเห็นทั้ง flow submit → callback/poll → จบ */
 const tag = (taskId: string) => `[video][${taskId}]`;
+const providerRenderMs = ({ created_at, updated_at }: BytepluseResponse) =>
+  Number.isFinite(created_at) && Number.isFinite(updated_at)
+    ? (updated_at - created_at) * 1000
+    : undefined;
 
 /**
  * MiniMax-H3 (Huawei MaaS) ตอบคนละรูปกับ BytePlus — แปลงให้เป็นรูปเดียวกันก่อนส่งต่อ ส่วน BytePlus ผ่านได้โดยไม่เปลี่ยน
@@ -830,6 +834,10 @@ export class VideoProcessor extends WorkerHost {
       totalMs: Date.now() - ctx.submittedAt,
       tokens: usage.total_tokens,
       credit: realCredit.credit,
+      // unix seconds from the provider: render time vs. how late the callback arrived (callback.received − updated_at)
+      providerCreatedAt: data.created_at,
+      providerUpdatedAt: data.updated_at,
+      providerRenderMs: providerRenderMs(data),
     });
     await this.generateHelperService.logAudit(
       userId,

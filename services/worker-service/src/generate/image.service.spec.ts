@@ -269,7 +269,10 @@ describe('ImageProcessor stage events', () => {
       {} as never,
       {} as never,
       {} as never,
-      { getUsedCredit: jest.fn().mockResolvedValue(0) } as never,
+      {
+        getUsedCredit: jest.fn().mockResolvedValue(0),
+        logStep: jest.fn(),
+      } as never,
       { findOne: jest.fn().mockResolvedValue({}) } as never,
       { upsertJobScheduler: jest.fn() } as never,
     );
@@ -306,6 +309,61 @@ describe('ImageProcessor stage events', () => {
     expect(
       priv.publishToCore.mock.invocationCallOrder[generating],
     ).toBeLessThan(post.mock.invocationCallOrder[0]);
+    post.mockRestore();
+  });
+
+  it('logs queue wait, then how long the provider call took', async () => {
+    const post = jest
+      .spyOn(axios, 'post')
+      .mockResolvedValue({ data: { data: [], usage: {} } });
+    const helper = {
+      getUsedCredit: jest.fn().mockResolvedValue(0),
+      logAudit: jest.fn(),
+      logStep: jest.fn(),
+    };
+    const processor = new ImageProcessor(
+      { get: jest.fn() } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      helper as never,
+      { findOne: jest.fn().mockResolvedValue({}) } as never,
+      { upsertJobScheduler: jest.fn() } as never,
+    );
+    const priv = processor as unknown as Private & { buildPayload: jest.Mock };
+    priv.publishToCore = jest.fn();
+    priv.updateTaskStatus = jest.fn();
+    priv.buildPayload = jest.fn().mockResolvedValue({});
+
+    await processor
+      .process({
+        id: '1',
+        name: 'image',
+        timestamp: Date.now() - 5_000,
+        attemptsMade: 0,
+        data: {
+          taskId: 't1',
+          clientId: 'c1',
+          userId: 'u1',
+          sendApi: 'https://gw/img',
+          sendConfig: { configType: 'application/json' },
+          body: { projectId: 'p1', organizationId: 'o1', model: 'm' },
+        },
+      })
+      .catch(() => undefined);
+
+    const steps = helper.logStep.mock.calls.map((c: unknown[]) => c[1]);
+    expect(steps.slice(0, 2)).toEqual(['submit.start', 'provider.done']);
+    const [start, done] = helper.logStep.mock.calls;
+    expect(start[0]).toBe('GenerateImageService');
+    expect(start[4]).toMatchObject({ taskId: 't1', model: 'm', attempt: 1 });
+    expect(start[4].queuedMs).toBeGreaterThanOrEqual(5_000);
+    expect(done[4]).toMatchObject({ taskId: 't1', ms: expect.any(Number) });
     post.mockRestore();
   });
 });

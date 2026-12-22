@@ -58,6 +58,7 @@ describe('ByteplusAssetService', () => {
     service = new ByteplusAssetService({} as never);
     service.groupWaitMs = 0;
     service.pollIntervalMs = 0;
+    service.retryDelaysMs = [0, 0];
   });
 
   afterEach(() => {
@@ -266,6 +267,96 @@ describe('ByteplusAssetService', () => {
     expect(logError.mock.calls[0][0]).toContain(
       'CreateAssetGroup:  ETIMEDOUT ETIMEDOUT 49.231.112.88 ENETUNREACH 2405:9800:b::31e7:7008',
     );
+  });
+
+  describe('network retry before queueing 30s', () => {
+    const netError = (code: string) => ({ isAxiosError: true, message: '', code });
+    /** first `times` calls of `action` fail with `code`, the rest answer normally */
+    const failFirst = (action: string, code: string, times: number) => {
+      mockApi(['Active']);
+      const answer = axiosPost.getMockImplementation() as (u: string) => unknown;
+      let left = times;
+      axiosPost.mockImplementation(async (url: string) => {
+        if (new URL(url).searchParams.get('Action') === action && left-- > 0) {
+          throw netError(code);
+        }
+        return answer(url);
+      });
+    };
+    const count = (action: string) => actions().filter((a) => a === action).length;
+
+    it('connect ETIMEDOUT twice then OK → asset is created, no error', async () => {
+      failFirst('CreateAsset', 'ETIMEDOUT', 2);
+      const payload = oneImage();
+      await service.swapImagesToAssets(payload, 't1');
+      expect(count('CreateAsset')).toBe(3);
+      expect(payload.content[0].image_url.url).toBe('asset://asset-1');
+    });
+
+    it('CreateAsset reset mid-request → not resent (may already exist)', async () => {
+      failFirst('CreateAsset', 'ECONNRESET', 1);
+      const err = await service
+        .swapImagesToAssets(oneImage(), 't1')
+        .catch((e: AssetStepError) => e);
+      expect((err as AssetStepError).kind).toBe('network');
+      expect(count('CreateAsset')).toBe(1);
+    });
+
+    it('GetAsset reset → read is resent', async () => {
+      failFirst('GetAsset', 'ECONNRESET', 1);
+      const payload = oneImage();
+      await service.swapImagesToAssets(payload, 't1');
+      expect(count('GetAsset')).toBe(2);
+      expect(payload.content[0].image_url.url).toBe('asset://asset-1');
+    });
+
+    it('GetAsset 429 → read is resent instead of queueing the task', async () => {
+      mockApi(['Active']);
+      const answer = axiosPost.getMockImplementation() as (u: string) => unknown;
+      let left = 1;
+      axiosPost.mockImplementation(async (url: string) => {
+        if (new URL(url).searchParams.get('Action') === 'GetAsset' && left-- > 0) {
+          throw { isAxiosError: true, message: 'Too Many', response: { status: 429 } };
+        }
+        return answer(url);
+      });
+      const payload = oneImage();
+      await service.swapImagesToAssets(payload, 't1');
+      expect(count('GetAsset')).toBe(2);
+    });
+
+    it('CreateAsset 429 → not resent here (account QPM, the queue waits)', async () => {
+      mockApi(['Active']);
+      const answer = axiosPost.getMockImplementation() as (u: string) => unknown;
+      axiosPost.mockImplementation(async (url: string) => {
+        if (new URL(url).searchParams.get('Action') === 'CreateAsset') {
+          throw { isAxiosError: true, message: 'Too Many', response: { status: 429 } };
+        }
+        return answer(url);
+      });
+      const err = await service
+        .swapImagesToAssets(oneImage(), 't1')
+        .catch((e: AssetStepError) => e);
+      expect((err as AssetStepError).kind).toBe('rate');
+      expect(count('CreateAsset')).toBe(1);
+    });
+
+    it('still failing after 3 tries → network error says how many tries', async () => {
+      failFirst('CreateAssetGroup', 'ETIMEDOUT', 3);
+      const err = await service
+        .swapImagesToAssets(oneImage(), 't1')
+        .catch((e: AssetStepError) => e);
+      expect((err as AssetStepError).kind).toBe('network');
+      expect((err as AssetStepError).detail).toMatch(/ms\) attempt=3$/);
+      expect(count('CreateAssetGroup')).toBe(3);
+    });
+  });
+
+  it('gives each DNS address 2s to connect instead of Node 22 default 250ms', async () => {
+    mockApi(['Active']);
+    await service.swapImagesToAssets(oneImage(), 't1');
+    const [, , config] = axiosPost.mock.calls[0];
+    expect(config.httpsAgent.options.autoSelectFamilyAttemptTimeout).toBe(2000);
   });
 
   it('400 DownloadFailed (object gone from TOS) → asks the user to upload again', async () => {
