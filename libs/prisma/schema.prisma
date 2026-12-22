@@ -1143,6 +1143,35 @@ model AppSetting {
   @@map("app_setting")
 }
 
+/// ราคาตั้งของ provider ต่อหน่วย ใช้คำนวณต้นทุนในรายงาน Usage & Cost (ไม่เกี่ยวกับการหัก credit)
+/// ราคาเปลี่ยน = เพิ่มแถวใหม่พร้อม effectiveFrom ไม่แก้แถวเดิม เพื่อให้ต้นทุนย้อนหลังไม่ขยับ
+/// คอลัมน์เงื่อนไขที่เป็น null = ใช้ได้ทุกค่า
+model ProviderPrice {
+  id            String   @id @default(uuid()) @db.Uuid
+  provider      String   @db.VarChar(50)
+  /// ตรงกับ generate_config.modelName / master_model_type.model_type
+  modelKey      String   @map("model_key") @db.VarChar(150)
+  /// output | input_image
+  item          String   @default("output") @db.VarChar(20)
+  /// TOKEN_1M | IMAGE | SECOND | MINUTE
+  unit          String   @db.VarChar(20)
+  rateUsd       Decimal  @map("rate_usd") @db.Decimal(14, 6)
+  resolution    String?  @db.VarChar(20)
+  hasInputVideo Boolean? @map("has_input_video")
+  hasAudio      Boolean? @map("has_audio")
+  /// ใช้เมื่อ กว้าง x สูง ของภาพ >= ค่านี้
+  minPixels     Int?     @map("min_pixels")
+  /// จำนวนหน่วยแรกที่ไม่คิดเงินต่อ 1 งาน
+  freeQty       Int      @default(0) @map("free_qty")
+  effectiveFrom DateTime @map("effective_from") @db.Timestamptz(6)
+  note          String?  @db.Text
+  createdBy     String?  @map("created_by") @db.VarChar(100)
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([modelKey, effectiveFrom])
+  @@map("provider_price")
+}
+
 model ContactSaleLog {
   id          String   @id @default(uuid()) @db.Uuid
   firstName   String   @map("first_name") @db.VarChar(200)

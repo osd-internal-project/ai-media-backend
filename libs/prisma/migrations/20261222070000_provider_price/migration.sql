@@ -1,0 +1,75 @@
+-- CreateTable
+CREATE TABLE "provider_price" (
+    "id" UUID NOT NULL,
+    "provider" VARCHAR(50) NOT NULL,
+    "model_key" VARCHAR(150) NOT NULL,
+    "item" VARCHAR(20) NOT NULL DEFAULT 'output',
+    "unit" VARCHAR(20) NOT NULL,
+    "rate_usd" DECIMAL(14,6) NOT NULL,
+    "resolution" VARCHAR(20),
+    "has_input_video" BOOLEAN,
+    "has_audio" BOOLEAN,
+    "min_pixels" INTEGER,
+    "free_qty" INTEGER NOT NULL DEFAULT 0,
+    "effective_from" TIMESTAMPTZ(6) NOT NULL,
+    "note" TEXT,
+    "created_by" VARCHAR(100),
+    "created_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "provider_price_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateIndex
+CREATE INDEX "provider_price_model_key_effective_from_idx" ON "provider_price"("model_key", "effective_from");
+
+-- ราคาตั้งต้น — ชุดเดียวกับรายงาน usage-by-org; โมเดลที่ไม่มีในหน้าราคาใช้ราคาต่อหน่วยจากบิล
+INSERT INTO "provider_price"
+  ("id", "provider", "model_key", "item", "unit", "rate_usd", "resolution", "has_input_video", "has_audio", "min_pixels", "free_qty", "effective_from", "note", "created_by")
+VALUES
+  (gen_random_uuid(), 'byteplus', 'dreamina-seedance-2-5-flash-261115', 'output', 'TOKEN_1M', 7, '480p', false, NULL, NULL, 0, '2025-01-01 00:00:00+07', 'BytePlus ModelArk pricing 2026-11-13', 'migration'),
+  (gen_random_uuid(), 'byteplus', 'dreamina-seedance-2-5-flash-261115', 'output', 'TOKEN_1M', 4.3, '480p', true, NULL, NULL, 0, '2025-01-01 00:00:00+07', 'BytePlus ModelArk pricing 2026-11-13', 'migration'),
+  (gen_random_uuid(), 'byteplus', 'dreamina-seedance-2-5-flash-261115', 'output', 'TOKEN_1M', 7, '720p', false, NULL, NULL, 0, '2025-01-01 00:00:00+07', 'BytePlus ModelArk pricing 2026-11-13', 'migration'),
+  (gen_random_uuid(), 'byteplus', 'dreamina-seedance-2-5-flash-261115', 'output', 'TOKEN_1M', 4.3, '720p', true, NULL, NULL, 0, '2025-01-01 00:00:00+07', 'BytePlus ModelArk pricing 2026-11-13', 'migration'),
+  (gen_random_uuid(), 'byteplus', 'dreamina-seedance-2-5-260628', 'output', 'TOKEN_1M', 10.7, '480p', false, NULL, NULL, 0, '2025-01-01 00:00:00+07', 'BytePlus ModelArk pricing 2026-11-13', 'migration'),
+  (gen_random_uuid(), 'byteplus', 'dreamina-seedance-2-5-260628', 'output', 'TOKEN_1M', 6.4, '480p', true, NULL, NULL, 0, '2025-01-01 00:00:00+07', 'BytePlus ModelArk pricing 2026-11-13', 'migration'),
+  (gen_random_uuid(), 'byteplus', 'dreamina-seedance-2-5-260628', 'output', 'TOKEN_1M', 10.7, '720p', false, NULL, NULL, 0, '2025-01-01 00:00:00+07', 'BytePlus ModelArk pricing 2026-11-13', 'migration'),
+  (gen_random_uuid(), 'byteplus', 'dreamina-seedance-2-5-260628', 'output', 'TOKEN_1M', 6.4, '720p', true, NULL, NULL, 0, '2025-01-01 00:00:00+07', 'BytePlus ModelArk pricing 2026-11-13', 'migration'),
+  (gen_random_uuid(), 'byteplus', 'dreamina-seedance-2-5-260628', 'output', 'TOKEN_1M', 11.7, '1080p', false, NULL, NULL, 0, '2025-01-01 00:00:00+07', 'BytePlus ModelArk pricing 2026-11-13', 'migration'),
+  (gen_random_uuid(), 'byteplus', 'dreamina-seedance-2-5-260628', 'output', 'TOKEN_1M', 7, '1080p', true, NULL, NULL, 0, '2025-01-01 00:00:00+07', 'BytePlus ModelArk pricing 2026-11-13', 'migration'),
+  (gen_random_uuid(), 'byteplus', 'dreamina-seedance-2-0-260128', 'output', 'TOKEN_1M', 7, '480p', false, NULL, NULL, 0, '2025-01-01 00:00:00+07', 'BytePlus ModelArk pricing 2026-11-13', 'migration'),
+  (gen_random_uuid(), 'byteplus', 'dreamina-seedance-2-0-260128', 'output', 'TOKEN_1M', 4.3, '480p', true, NULL, NULL, 0, '2025-01-01 00:00:00+07', 'BytePlus ModelArk pricing 2026-11-13', 'migration'),
+  (gen_random_uuid(), 'byteplus', 'dreamina-seedance-2-0-260128', 'output', 'TOKEN_1M', 7, '720p', false, NULL, NULL, 0, '2025-01-01 00:00:00+07', 'BytePlus ModelArk pricing 2026-11-13', 'migration'),
+  (gen_random_uuid(), 'byteplus', 'dreamina-seedance-2-0-260128', 'output', 'TOKEN_1M', 4.3, '720p', true, NULL, NULL, 0, '2025-01-01 00:00:00+07', 'BytePlus ModelArk pricing 2026-11-13', 'migration'),
+  (gen_random_uuid(), 'byteplus', 'dreamina-seedance-2-0-260128', 'output', 'TOKEN_1M', 7.7, '1080p', false, NULL, NULL, 0, '2025-01-01 00:00:00+07', 'BytePlus ModelArk pricing 2026-11-13', 'migration'),
+  (gen_random_uuid(), 'byteplus', 'dreamina-seedance-2-0-260128', 'output', 'TOKEN_1M', 4.7, '1080p', true, NULL, NULL, 0, '2025-01-01 00:00:00+07', 'BytePlus ModelArk pricing 2026-11-13', 'migration'),
+  (gen_random_uuid(), 'byteplus', 'dreamina-seedance-2-0-260128', 'output', 'TOKEN_1M', 4, '4k', false, NULL, NULL, 0, '2025-01-01 00:00:00+07', 'BytePlus ModelArk pricing 2026-11-13', 'migration'),
+  (gen_random_uuid(), 'byteplus', 'dreamina-seedance-2-0-260128', 'output', 'TOKEN_1M', 2.4, '4k', true, NULL, NULL, 0, '2025-01-01 00:00:00+07', 'BytePlus ModelArk pricing 2026-11-13', 'migration'),
+  (gen_random_uuid(), 'byteplus', 'dreamina-seedance-2-0-fast-260128', 'output', 'TOKEN_1M', 5.6, '480p', false, NULL, NULL, 0, '2025-01-01 00:00:00+07', 'BytePlus ModelArk pricing 2026-11-13', 'migration'),
+  (gen_random_uuid(), 'byteplus', 'dreamina-seedance-2-0-fast-260128', 'output', 'TOKEN_1M', 3.3, '480p', true, NULL, NULL, 0, '2025-01-01 00:00:00+07', 'BytePlus ModelArk pricing 2026-11-13', 'migration'),
+  (gen_random_uuid(), 'byteplus', 'dreamina-seedance-2-0-fast-260128', 'output', 'TOKEN_1M', 5.6, '720p', false, NULL, NULL, 0, '2025-01-01 00:00:00+07', 'BytePlus ModelArk pricing 2026-11-13', 'migration'),
+  (gen_random_uuid(), 'byteplus', 'dreamina-seedance-2-0-fast-260128', 'output', 'TOKEN_1M', 3.3, '720p', true, NULL, NULL, 0, '2025-01-01 00:00:00+07', 'BytePlus ModelArk pricing 2026-11-13', 'migration'),
+  (gen_random_uuid(), 'byteplus', 'dreamina-seedance-2-0-mini-260615', 'output', 'TOKEN_1M', 3.5, '480p', false, NULL, NULL, 0, '2025-01-01 00:00:00+07', 'BytePlus ModelArk pricing 2026-11-13', 'migration'),
+  (gen_random_uuid(), 'byteplus', 'dreamina-seedance-2-0-mini-260615', 'output', 'TOKEN_1M', 2.1, '480p', true, NULL, NULL, 0, '2025-01-01 00:00:00+07', 'BytePlus ModelArk pricing 2026-11-13', 'migration'),
+  (gen_random_uuid(), 'byteplus', 'dreamina-seedance-2-0-mini-260615', 'output', 'TOKEN_1M', 3.5, '720p', false, NULL, NULL, 0, '2025-01-01 00:00:00+07', 'BytePlus ModelArk pricing 2026-11-13', 'migration'),
+  (gen_random_uuid(), 'byteplus', 'dreamina-seedance-2-0-mini-260615', 'output', 'TOKEN_1M', 2.1, '720p', true, NULL, NULL, 0, '2025-01-01 00:00:00+07', 'BytePlus ModelArk pricing 2026-11-13', 'migration'),
+  (gen_random_uuid(), 'byteplus', 'seedance-1-0-pro-250528', 'output', 'TOKEN_1M', 2.5, NULL, NULL, NULL, NULL, 0, '2025-01-01 00:00:00+07', 'BytePlus ModelArk pricing 2026-11-13', 'migration'),
+  (gen_random_uuid(), 'byteplus', 'seedance-1-0-pro-fast-251015', 'output', 'TOKEN_1M', 1, NULL, NULL, NULL, NULL, 0, '2025-01-01 00:00:00+07', 'BytePlus ModelArk pricing 2026-11-13', 'migration'),
+  (gen_random_uuid(), 'byteplus', 'seedance-1-5-pro-251215', 'output', 'TOKEN_1M', 1.2, NULL, NULL, false, NULL, 0, '2025-01-01 00:00:00+07', 'BytePlus bill 2026-04 to 2026-11', 'migration'),
+  (gen_random_uuid(), 'byteplus', 'seedance-1-5-pro-251215', 'output', 'TOKEN_1M', 2.4, NULL, NULL, true, NULL, 0, '2025-01-01 00:00:00+07', 'BytePlus bill 2026-04 to 2026-11', 'migration'),
+  (gen_random_uuid(), 'byteplus', 'realman_avatar_picture_omni15_cv', 'output', 'SECOND', 0.12, NULL, NULL, NULL, NULL, 0, '2025-01-01 00:00:00+07', 'BytePlus bill 2026-04 to 2026-11', 'migration'),
+  (gen_random_uuid(), 'byteplus', 'dreamactor_m20_gen_video_cvtob', 'output', 'SECOND', 0.05, NULL, NULL, NULL, NULL, 0, '2025-01-01 00:00:00+07', 'BytePlus bill 2026-04 to 2026-11', 'migration'),
+  (gen_random_uuid(), 'byteplus', 'seed-audio-1.0', 'output', 'MINUTE', 0.15, NULL, NULL, NULL, NULL, 0, '2025-01-01 00:00:00+07', 'BytePlus bill 2026-04 to 2026-11', 'migration'),
+  (gen_random_uuid(), 'byteplus', 'dola-seedream-5-0-flash-260915', 'output', 'IMAGE', 0.018, NULL, NULL, NULL, NULL, 0, '2025-01-01 00:00:00+07', 'BytePlus ModelArk pricing 2026-11-13', 'migration'),
+  (gen_random_uuid(), 'byteplus', 'seedream-5-0-lite-260128', 'output', 'IMAGE', 0.035, NULL, NULL, NULL, NULL, 0, '2025-01-01 00:00:00+07', 'BytePlus ModelArk pricing 2026-11-13', 'migration'),
+  (gen_random_uuid(), 'byteplus', 'seedream-4-5-251128', 'output', 'IMAGE', 0.04, NULL, NULL, NULL, NULL, 0, '2025-01-01 00:00:00+07', 'BytePlus ModelArk pricing 2026-11-13', 'migration'),
+  (gen_random_uuid(), 'byteplus', 'seedream-4-0-250828', 'output', 'IMAGE', 0.03, NULL, NULL, NULL, NULL, 0, '2025-01-01 00:00:00+07', 'BytePlus ModelArk pricing 2026-11-13', 'migration'),
+  (gen_random_uuid(), 'byteplus', 'seededit-3-0-i2i-250628', 'output', 'IMAGE', 0.03, NULL, NULL, NULL, NULL, 0, '2025-01-01 00:00:00+07', 'BytePlus ModelArk pricing 2026-11-13', 'migration'),
+  (gen_random_uuid(), 'byteplus', 'seedream-5-0-260128', 'output', 'IMAGE', 0.035, NULL, NULL, NULL, NULL, 0, '2025-01-01 00:00:00+07', 'Billed as Seedream 5.0-Lite (BytePlus bill 2026-11)', 'migration'),
+  (gen_random_uuid(), 'byteplus', 'dola-seedream-5-5-261028', 'output', 'IMAGE', 0.02, NULL, NULL, NULL, NULL, 0, '2025-01-01 00:00:00+07', 'BytePlus ModelArk pricing 2026-11-13', 'migration'),
+  (gen_random_uuid(), 'byteplus', 'dola-seedream-5-5-261028', 'output', 'IMAGE', 0.035, NULL, NULL, NULL, 2601124, 0, '2025-01-01 00:00:00+07', 'BytePlus ModelArk pricing 2026-11-13', 'migration'),
+  (gen_random_uuid(), 'byteplus', 'dola-seedream-5-5-261028', 'input_image', 'IMAGE', 0.008, NULL, NULL, NULL, NULL, 0, '2025-01-01 00:00:00+07', 'BytePlus ModelArk pricing 2026-11-13', 'migration'),
+  (gen_random_uuid(), 'byteplus', 'dola-seedream-5-0-pro-260628', 'output', 'IMAGE', 0.045, NULL, NULL, NULL, NULL, 0, '2025-01-01 00:00:00+07', 'BytePlus ModelArk pricing 2026-11-13', 'migration'),
+  (gen_random_uuid(), 'byteplus', 'dola-seedream-5-0-pro-260628', 'output', 'IMAGE', 0.09, NULL, NULL, NULL, 2610001, 0, '2025-01-01 00:00:00+07', 'BytePlus ModelArk pricing 2026-11-13', 'migration'),
+  (gen_random_uuid(), 'byteplus', 'dola-seedream-5-0-pro-260628', 'input_image', 'IMAGE', 0.003, NULL, NULL, NULL, NULL, 1, '2025-01-01 00:00:00+07', 'BytePlus ModelArk pricing 2026-11-13', 'migration'),
+  (gen_random_uuid(), 'huawei', 'MiniMax-H3', 'output', 'SECOND', 0.08, NULL, NULL, NULL, NULL, 0, '2025-01-01 00:00:00+07', 'Huawei Cloud MaaS price-maas-0003 (seed-minimax-h3.sql)', 'migration'),
+  (gen_random_uuid(), 'huawei', 'MiniMax-H3', 'input_image', 'IMAGE', 0.04, NULL, NULL, NULL, NULL, 5, '2025-01-01 00:00:00+07', 'Huawei Cloud MaaS price-maas-0003 (seed-minimax-h3.sql)', 'migration');
